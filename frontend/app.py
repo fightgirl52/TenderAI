@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import os
 from dotenv import load_dotenv
+from datetime import datetime, timedelta
 
 load_dotenv()
 
@@ -11,7 +12,6 @@ st.markdown("ИИ-анализ тендерной документации + ч�
 
 backend_url = os.getenv("BACKEND_URL", "http://localhost:8000")
 
-# Инициализация session_state
 if "company_profile" not in st.session_state:
     st.session_state.company_profile = None
 if "match_result" not in st.session_state:
@@ -40,32 +40,48 @@ if st.session_state.company_profile:
         c1, c2 = st.columns(2)
         with c1:
             st.session_state.company_profile["has_fstec_license"] = st.checkbox(
-                "Лицензия ФСТЭК", 
+                "Лицензия ФСТЭК",
                 value=st.session_state.company_profile.get("has_fstec_license", False),
                 key="cb_fstec"
             )
             st.session_state.company_profile["has_fsb_license"] = st.checkbox(
-                "Лицензия ФСБ", 
+                "Лицензия ФСБ",
                 value=st.session_state.company_profile.get("has_fsb_license", False),
                 key="cb_fsb"
             )
         with c2:
             st.session_state.company_profile["software_in_registry"] = st.checkbox(
-                "ПО в Реестре Минцифры", 
+                "ПО в Реестре Минцифры",
                 value=st.session_state.company_profile.get("software_in_registry", False),
                 key="cb_registry"
             )
             st.session_state.company_profile["has_mintsifry_registry"] = st.checkbox(
-                "В реестре IT Минцифры", 
+                "В реестре IT Минцифры",
                 value=st.session_state.company_profile.get("has_mintsifry_registry", False),
                 key="cb_mintsifry"
             )
 
 st.markdown("---")
 
-# ========== ШАГ 2: ЗАГРУЗКА PDF ==========
-st.header("Шаг 2. Загрузка PDF")
-uploaded_file = st.file_uploader("PDF с тендерной документацией", type=['pdf'], key="pdf_uploader")
+# ========== ШАГ 2: ЗАГРУЗКА PDF + СТАТУС + ДЕДЛАЙН ==========
+st.header("Шаг 2. Данные закупки")
+
+c1, c2 = st.columns(2)
+with c1:
+    tender_status = st.selectbox(
+        "📌 Статус закупки",
+        options=["Подача заявок", "Повторный конкурс", "Завершена (для анализа)"],
+        index=0,
+        key="tender_status"
+    )
+with c2:
+    deadline = st.date_input(
+        "⏰ Дедлайн подачи заявок",
+        value=datetime.now() + timedelta(days=7),
+        key="tender_deadline"
+    )
+
+uploaded_file = st.file_uploader("📄 PDF с документацией закупки", type=['pdf'], key="pdf_uploader")
 
 if uploaded_file:
     st.success(f"✅ {uploaded_file.name} ({uploaded_file.size / 1024:.1f} KB)")
@@ -88,9 +104,11 @@ if uploaded_file and st.session_state.company_profile:
                     'software_in_registry': st.session_state.company_profile.get('software_in_registry', False),
                     'experience_contracts_count': 0,
                     'experience_total_sum': 0.0,
+                    'tender_status': tender_status,
+                    'deadline': deadline.isoformat(),
                 }
                 resp = requests.post(f"{backend_url}/api/match", files=files, data=data, timeout=90)
-                
+
                 if resp.status_code == 200:
                     st.session_state.match_result = resp.json()
                     st.success("✅ Анализ завершен!")
@@ -103,7 +121,18 @@ if uploaded_file and st.session_state.company_profile:
 # ========== РЕЗУЛЬТАТЫ ==========
 if st.session_state.match_result:
     match = st.session_state.match_result
-    
+
+    # Блок с дедлайном
+    if 'deadline' in match:
+        deadline_dt = datetime.fromisoformat(match['deadline'])
+        days_left = (deadline_dt - datetime.now()).days
+        if days_left > 0:
+            st.info(f"⏰ До конца подачи заявок: **{days_left} дн.** ({deadline_dt.strftime('%d.%m.%Y')})")
+        elif days_left == 0:
+            st.warning(f"⚠️ Сегодня последний день подачи! ({deadline_dt.strftime('%d.%m.%Y')})")
+        else:
+            st.error(f"🚫 Дедлайн прошёл {abs(days_left)} дн. назад")
+
     col1, col2, col3 = st.columns(3)
     with col1:
         st.metric("ГОТОВНОСТЬ", f"{match['readiness_score']}%")
@@ -111,19 +140,19 @@ if st.session_state.match_result:
         st.metric("БЛОКЕРЫ", len(match['blockers']))
     with col3:
         st.metric("РЕКОМЕНДАЦИЯ", "✅" if match['readiness_score'] >= 70 else "⚠️")
-    
+
     st.info(f"**{match['recommendation']}**")
-    
+
     if match['blockers']:
         st.subheader("🚫 Критические блокеры")
         for b in match['blockers']:
             st.error(b)
-    
+
     if match['ready_items']:
         st.subheader("✅ Что уже есть")
         for r in match['ready_items']:
             st.success(r)
-    
+
     if match['to_prepare_items']:
         st.subheader("📋 Что нужно подготовить")
         for t in match['to_prepare_items']:
@@ -135,4 +164,4 @@ elif not uploaded_file:
     st.info("👆 Загрузите PDF с тендерной документацией")
 
 st.markdown("---")
-st.markdown("*TenderAI MVP v0.3 — Powered by GigaChat*")
+st.markdown("*TenderAI MVP v0.4 — Powered by GigaChat*")
